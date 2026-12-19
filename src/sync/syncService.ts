@@ -1,7 +1,7 @@
 import {
-  getFailedVisit,
   getQueue,
   getVisitsDueForSync,
+  makeFailuresDue,
   markVisitFailed,
   markVisitSynced,
 } from '../data/visitRepository';
@@ -11,98 +11,99 @@ import { uploadVisit } from '../server/visitApi';
 const initialDelay = 5000;
 const maxDelay = 300000;
 
+export type SyncResult = {
+  total: number;
+  succeeded: number;
+  failed: number;
+  remaining: number;
+};
+
 export function createSyncService(
   onChange: () => void,
   onError: () => void,
   onProgress: (id: string | null) => void,
+  onFinish: (result: SyncResult) => void,
 ) {
   let online = false;
   let running = false;
-  let scanRequested = false;
-  let current: string | null = null;
+  let requested = false;
+  let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const retries = new Set<string>();
 
-  async function send(visit: Visit) {
-    current = visit.id;
-    onProgress(current);
+  async function send(visit: Visit, session: number) {
+    onProgress(visit.id);
     try {
-      try {
-        await uploadVisit(visit);
-      } catch {
-        if (!online) return;
-        const delay = Math.min(initialDelay * 2 ** visit.retryCount, maxDelay);
-        await markVisitFailed(visit.id, Date.now() + delay);
-        return;
-      }
-      await markVisitSynced(visit.id);
-    } finally {
-      current = null;
-      onProgress(null);
-      onChange();
+      await uploadVisit(visit);
+    } catch {
+      if (session !== generation) return;
+      const delay = Math.min(initialDelay * 2 ** visit.retryCount, maxDelay);
+      await markVisitFailed(visit.id, Date.now() + delay);
+      return 'failed';
     }
+    // Acknowledged uploads stay synced even if connectivity changed during the POST.
+    await markVisitSynced(visit.id);
+    return 'succeeded';
   }
 
-  async function run() {
+  async function run(manual: boolean) {
     if (!online || running) return;
     running = true;
     clearTimeout(timer);
+    const session = generation;
+    const result: SyncResult = { total: 0, succeeded: 0, failed: 0, remaining: 0 };
     try {
-      while (online) {
-        const id = retries.values().next().value;
-        if (id !== undefined) {
-          const visit = await getFailedVisit(id);
-          retries.delete(id);
-          if (online && visit) await send(visit);
-          continue;
-        }
-
-        if (scanRequested) {
-          scanRequested = false;
-          const batch = await getVisitsDueForSync(Date.now());
-          for (const visit of batch) {
-            if (!online || retries.size) break;
-            await send(visit);
+      if (manual) await makeFailuresDue();
+      // Freeze eligibility so a slow batch cannot retry its own failures.
+      const cutoff = Date.now();
+      while (session === generation) {
+        requested = false;
+        const batch = await getVisitsDueForSync(cutoff);
+        for (const visit of batch) {
+          if (session !== generation) return;
+          const outcome = await send(visit, session);
+          if (outcome) {
+            result.total++;
+            result[outcome]++;
+            onChange();
           }
-          // Re-read after manual retries so a stale batch cannot replay a visit.
-          if (batch.length) scanRequested = true;
-          continue;
+          if (session !== generation) return;
+          onProgress(null);
         }
-
+        if (batch.length || requested) continue;
         const queue = await getQueue();
-        if (scanRequested || retries.size) continue;
-        if (online && queue?.next != null) {
+        if (session !== generation) return;
+        if (requested) continue;
+        result.remaining = queue?.count ?? 0;
+        if (queue?.next != null) {
           timer = setTimeout(trigger, Math.max(0, queue.next - Date.now()));
         }
-        break;
+        onFinish(result);
+        return result;
       }
     } catch {
-      if (online) {
+      if (session === generation) {
+        onProgress(null);
         onError();
         timer = setTimeout(trigger, initialDelay);
       }
     } finally {
       running = false;
+      if (online && requested) void trigger();
     }
   }
 
   function trigger() {
-    scanRequested = true;
-    return run();
-  }
-
-  function retry(id: string) {
-    if (!online || current === id || retries.has(id)) return;
-    retries.add(id);
-    return run();
+    if (running && online) requested = true;
+    return run(false);
   }
 
   function setOnline(value: boolean) {
     online = value;
     if (online) return trigger();
-    retries.clear();
+    generation++;
+    requested = false;
     clearTimeout(timer);
   }
 
-  return { trigger, retry, setOnline };
+  return { trigger, retry: () => run(true), setOnline };
 }

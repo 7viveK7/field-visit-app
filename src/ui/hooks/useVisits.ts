@@ -5,21 +5,37 @@ import { createVisit, getQueue, getTodayVisits } from '../../data/visitRepositor
 import { localDayRange, type NewVisitInput, type Visit } from '../../domain/visit';
 import { createSyncService } from '../../sync/syncService';
 
+import {
+  connectivity,
+  finishedState,
+  networkState,
+  progressState,
+  type SyncState,
+} from './syncState';
+
 export function useVisitStore() {
   const [today, setToday] = useState(new Date());
   const [visits, setVisits] = useState<Visit[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
-  const [online, setOnline] = useState<boolean | null>(null);
+  const [banner, setBanner] = useState<SyncState>({ kind: 'checking' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [syncingId, setSyncingId] = useState<string | null>(null);
-  const manualRetry = useRef<(id: string) => void>(() => {});
+  const manualRetry = useRef(() => {});
   const afterSave = useRef(() => {});
+
+  useEffect(() => {
+    if (banner.kind !== 'success' && banner.kind !== 'reconnected') return;
+    const timer = setTimeout(() => {
+      setBanner((current) => (current === banner ? { kind: 'idle' } : current));
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [banner]);
 
   useEffect(() => {
     let active = true;
     let foreground = AppState.currentState !== 'background';
-    let connected = false;
+    let network: ReturnType<typeof connectivity> = 'checking';
+    let revision = 0;
     let version = 0;
     let midnight: ReturnType<typeof setTimeout>;
 
@@ -44,9 +60,16 @@ export function useVisitStore() {
       () => {
         if (active) void refresh();
       },
-      () => setError('Sync interrupted. Retrying shortly.'),
+      () => {
+        if (!active) return;
+        setBanner((current) => (current.kind === 'syncing' ? { kind: 'idle' } : current));
+        setError('Sync interrupted. Retrying shortly.');
+      },
       (id) => {
-        if (active) setSyncingId(id);
+        if (active) setBanner((current) => progressState(current, id));
+      },
+      (result) => {
+        if (active) setBanner((current) => finishedState(current, result));
       },
     );
 
@@ -60,11 +83,27 @@ export function useVisitStore() {
 
     function updateNetwork(state: NetInfoState) {
       if (!active || !foreground) return;
-      const available = state.isConnected === true && state.isInternetReachable !== false;
-      setOnline(available);
-      if (connected === available) return;
-      connected = available;
-      sync.setOnline(connected);
+      revision++;
+      const next = connectivity(state);
+      if (network === next) return;
+      network = next;
+      setBanner((current) => networkState(current, next));
+      void sync.setOnline(next === 'online');
+    }
+
+    async function checkNetwork(resume: boolean) {
+      const request = ++revision;
+      try {
+        const state = await (resume ? NetInfo.refresh() : NetInfo.fetch());
+        if (request === revision) updateNetwork(state);
+      } catch {
+        // A failed check is inconclusive. Wait for the next native event.
+        if (active && request === revision) {
+          network = 'checking';
+          sync.setOnline(false);
+          setBanner((current) => networkState(current, 'checking'));
+        }
+      }
     }
 
     afterSave.current = () => {
@@ -72,19 +111,20 @@ export function useVisitStore() {
       void sync.trigger();
     };
     resetDay();
+    void checkNetwork(false);
     const unsubscribe = NetInfo.addEventListener(updateNetwork);
     const subscription = AppState.addEventListener('change', (state) => {
-      foreground = state === 'active';
-      connected = false;
+      const resumed = state === 'active';
+      if (foreground === resumed) return;
+      foreground = resumed;
+      revision++;
       if (foreground) {
         resetDay();
-        NetInfo.refresh()
-          .then(updateNetwork)
-          .catch(() => {
-            if (active && foreground && !connected) setOnline(false);
-          });
+        void checkNetwork(true);
       } else {
+        network = 'checking';
         sync.setOnline(false);
+        setBanner((current) => (current.kind === 'syncing' ? { kind: 'idle' } : current));
         clearTimeout(midnight);
       }
     });
@@ -110,9 +150,8 @@ export function useVisitStore() {
     today,
     visits,
     pendingCount,
-    syncingId,
-    retry: (id: string) => manualRetry.current(id),
-    online,
+    banner,
+    retry: () => manualRetry.current(),
     loading,
     error,
     logVisit,

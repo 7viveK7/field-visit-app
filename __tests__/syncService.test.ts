@@ -6,7 +6,7 @@ import { createSyncService } from '../src/sync/syncService';
 jest.mock('../src/data/visitRepository', () => ({
   getVisitsDueForSync: jest.fn(),
   getQueue: jest.fn(),
-  getFailedVisit: jest.fn(),
+  makeFailuresDue: jest.fn(),
   markVisitFailed: jest.fn(),
   markVisitSynced: jest.fn(),
 }));
@@ -23,6 +23,7 @@ const visit: Visit = {
 };
 const due = jest.mocked(repo.getVisitsDueForSync);
 const upload = jest.spyOn(globalThis, 'fetch');
+const finish = jest.fn();
 const progress = jest.fn();
 afterAll(() => upload.mockRestore());
 const onError = jest.fn();
@@ -32,7 +33,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.useFakeTimers({ now: 1000 });
   upload.mockResolvedValue(new Response(null, { status: 201 }));
-  sync = createSyncService(jest.fn(), onError, progress);
+  sync = createSyncService(jest.fn(), onError, progress, finish);
   due.mockResolvedValue([]);
   jest.mocked(repo.getQueue).mockResolvedValue({ count: 0, next: null });
 });
@@ -134,29 +135,23 @@ test('reconnect drains offline visits from earlier days in order', async () => {
   expect(repo.markVisitSynced).toHaveBeenNthCalledWith(2, 'b');
 });
 
-test('HTTP failure allows an immediate retry of only the selected visit', async () => {
-  due.mockResolvedValueOnce([visit]);
+test('reports partial counts and retries remaining visits once despite repeated taps', async () => {
+  due.mockResolvedValueOnce([visit, { ...visit, id: 'b' }, { ...visit, id: 'c' }]);
   upload.mockResolvedValueOnce(new Response(null, { status: 503 }));
-  await sync.setOnline(true);
+  jest.mocked(repo.getQueue).mockResolvedValueOnce({ count: 1, next: 6000 });
+  expect(await sync.setOnline(true)).toEqual({ total: 3, succeeded: 2, failed: 1, remaining: 1 });
   expect(repo.markVisitFailed).toHaveBeenCalledWith('a', 6000);
-  jest.mocked(repo.getFailedVisit).mockResolvedValueOnce({
-    ...visit,
-    syncStatus: 'failed',
-    nextRetryAt: 6000,
-    retryCount: 1,
-  });
-  due.mockClear();
-  await Promise.all([sync.retry('a'), sync.retry('a')]);
-  expect(repo.getFailedVisit).toHaveBeenCalledWith('a');
-  expect(due).not.toHaveBeenCalled();
-  expect(upload).toHaveBeenCalledTimes(2);
-  expect(repo.markVisitSynced).toHaveBeenCalledWith('a');
+  due.mockResolvedValueOnce([{ ...visit, syncStatus: 'failed', retryCount: 1 }]);
+  const [result] = await Promise.all([sync.retry(), sync.retry()]);
+  expect(result).toEqual({ total: 1, succeeded: 1, failed: 0, remaining: 0 });
+  expect(repo.makeFailuresDue).toHaveBeenCalledTimes(1);
+  expect(upload).toHaveBeenCalledTimes(4);
+  expect(repo.markVisitSynced).toHaveBeenLastCalledWith('a');
 });
 
-test('an outdated Retry action cannot resend a synced visit', async () => {
+test('an empty queue cannot resend synced visits', async () => {
   await sync.setOnline(true);
-  jest.mocked(repo.getFailedVisit).mockResolvedValueOnce(null);
-  await sync.retry('a');
+  expect(await sync.retry()).toEqual({ total: 0, succeeded: 0, failed: 0, remaining: 0 });
   expect(upload).not.toHaveBeenCalled();
 });
 
@@ -187,17 +182,24 @@ test('aborts at ten seconds and schedules a retry', async () => {
   expect(repo.markVisitFailed).toHaveBeenCalledWith('a', 16000);
 });
 
-test('a manual retry waits for the current POST and supersedes the stale batch', async () => {
-  const failed: Visit = { ...visit, id: 'b', syncStatus: 'failed', retryCount: 1 };
-  due.mockResolvedValueOnce([visit, failed]);
-  jest.mocked(repo.getFailedVisit).mockResolvedValueOnce(failed);
+test('ignores a manual retry during automatic sync', async () => {
+  due.mockResolvedValueOnce([visit]);
   upload.mockImplementationOnce(async () => {
-    sync.retry('b');
-    sync.retry('b');
-    expect(repo.getFailedVisit).not.toHaveBeenCalled();
+    await sync.retry();
     return new Response(null, { status: 201 });
   });
   await sync.setOnline(true);
-  expect(upload).toHaveBeenCalledTimes(2);
-  expect(repo.markVisitSynced).toHaveBeenNthCalledWith(2, 'b');
+  expect(repo.makeFailuresDue).not.toHaveBeenCalled();
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+test('a stale acknowledgement after disconnect cannot publish success', async () => {
+  due.mockResolvedValueOnce([visit]);
+  upload.mockImplementationOnce(async () => {
+    sync.setOnline(false);
+    return new Response(null, { status: 201 });
+  });
+  await sync.setOnline(true);
+  expect(repo.markVisitSynced).toHaveBeenCalledWith('a');
+  expect(finish).not.toHaveBeenCalled();
 });

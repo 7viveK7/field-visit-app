@@ -20,7 +20,7 @@ Expo Router provides a native stack. The root layout mounts App.tsx, where a sha
 
 A single SQLite insert saves the UUID, visit and pending state before navigation. WAL supports concurrent reads. Today's list uses local midnight boundaries. Older entries without outcomes display “Not recorded”. The pending count includes failed and outstanding visits across all dates.
 
-NetInfo drives sync at startup and reconnect. Saving, foregrounding and retry deadlines also trigger it. A single worker uploads sequentially in batches of 20. Failures persist with exponential backoff from five seconds to five minutes. Retry on a failed card puts that visit next in line without waiting for its deadline. The in-memory spinner tracks the active request.
+NetInfo drives sync at startup and reconnect. Saving, foregrounding and retry deadlines also trigger it. A single worker uploads sequentially in batches of 20. Failures persist with exponential backoff from five seconds to five minutes. The shared banner reports sync results. Retry bypasses the delay for remaining unsynced visits. The in-memory spinner tracks the active request.
 
 The app sends only visitId, shopName, outcome, note and createdAt to `POST https://jsonplaceholder.typicode.com/posts` with a 10-second timeout. A 2xx response marks the local UUID synced. The list always comes from SQLite. JSONPlaceholder simulates success without permanent storage or server-side idempotency. The app serializes uploads and skips synced rows, but an interrupted acknowledgement can lead to a repeat POST.
 
@@ -36,7 +36,7 @@ npx expo export --platform android --platform ios
 
 1. Enable airplane mode. Check that blank names and missing outcomes prevent saving. Enter a visit and tap Save twice. Confirm one pending card.
 2. Restart offline. Confirm the visit remains. Reconnect and check that it becomes synced.
-3. Use a test proxy to return HTTP 503 while connected. Check for Failed and Retry. Restore successful responses and tap Retry, or wait for automatic retry.
+3. Use a test proxy to return HTTP 503 while connected. Check for Not synced on the card and Retry in the banner. Restore successful responses and tap Retry, or wait for automatic retry.
 4. Cross local midnight with a pending visit. Verify the list resets and reconnecting clears the pending count.
 
 ## Scope

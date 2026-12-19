@@ -1,22 +1,15 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { Visit } from '../../domain/visit';
 
-const statuses = {
-  synced: { label: 'Synced', color: '#15803D' },
-  pending: { label: 'Not synced', color: '#B45309' },
-  failed: { label: 'Failed', color: '#DC2626' },
-};
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
 type Props = {
   visit: Visit;
   syncing: boolean;
-  online: boolean;
-  retry: (id: string) => void;
 };
 
-export function VisitCard({ visit, syncing, online, retry }: Props) {
-  const status = statuses[visit.syncStatus];
+export function VisitCard({ visit, syncing }: Props) {
+  const synced = visit.syncStatus === 'synced';
   return (
     <View style={styles.card}>
       <View style={styles.row}>
@@ -29,20 +22,9 @@ export function VisitCard({ visit, syncing, online, retry }: Props) {
         {syncing ? (
           <ActivityIndicator accessibilityLabel="Syncing" color="#166534" />
         ) : (
-          <View style={styles.row}>
-            <Text style={{ color: status.color, fontWeight: '600' }}>{status.label}</Text>
-            {visit.syncStatus === 'failed' && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Retry upload for ${visit.shopName}`}
-                disabled={!online}
-                onPress={() => retry(visit.id)}
-                style={[styles.retry, !online && styles.disabled]}
-              >
-                <Text style={styles.retryLabel}>Retry</Text>
-              </Pressable>
-            )}
-          </View>
+          <Text style={{ color: synced ? '#15803D' : '#B45309', fontWeight: '600' }}>
+            {synced ? 'Synced' : 'Not synced'}
+          </Text>
         )}
       </View>
     </View>
@@ -50,15 +32,6 @@ export function VisitCard({ visit, syncing, online, retry }: Props) {
 }
 
 const styles = StyleSheet.create({
-  retry: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: '#DCFCE7',
-  },
-  retryLabel: { color: '#166534', fontWeight: '600' },
-  disabled: { opacity: 0.5 },
   card: {
     padding: 18,
     gap: 12,

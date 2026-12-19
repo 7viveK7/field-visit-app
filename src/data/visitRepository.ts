@@ -58,7 +58,7 @@ export async function markVisitFailed(id: string, nextRetryAt: number) {
   );
 }
 
-export async function getFailedVisit(id: string) {
+export async function makeFailuresDue() {
   const db = await getDatabase();
-  return db.getFirstAsync<Visit>("SELECT * FROM visits WHERE id = ? AND syncStatus = 'failed'", id);
+  await db.runAsync("UPDATE visits SET nextRetryAt = 0 WHERE syncStatus = 'failed'");
 }

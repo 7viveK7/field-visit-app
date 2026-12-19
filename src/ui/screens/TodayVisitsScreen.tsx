@@ -1,34 +1,20 @@
 import { router } from 'expo-router';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { SyncBanner } from '../components/SyncBanner';
 import { VisitCard } from '../components/VisitCard';
 import { useVisits } from '../hooks/useVisits';
 
 export function TodayVisitsScreen() {
-  const { today, visits, pendingCount, loading, online, syncingId, retry, error, refresh } =
-    useVisits();
+  const { today, visits, pendingCount, loading, banner, retry, error, refresh } = useVisits();
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.screen}>
       <View style={styles.summary}>
         <Text style={styles.date}>
           {today.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
         </Text>
-        <View style={styles.row}>
-          <Text style={{ color: online ? '#15803D' : '#B45309', fontWeight: '600' }}>
-            {online === null ? 'Checking connection…' : online ? '●  Online' : '●  Offline'}
-          </Text>
-          <Text style={styles.secondary}>{pendingCount} pending</Text>
-        </View>
-        {online === false && (
-          <Text style={styles.banner}>Saved on this device. Sync resumes when back online.</Text>
-        )}
-        {online && syncingId && (
-          <View style={styles.progress}>
-            <ActivityIndicator color="#166534" />
-            <Text style={styles.secondary}>Syncing visits…</Text>
-          </View>
-        )}
-        {error ? (
+        <SyncBanner state={banner} pending={pendingCount} retry={retry} />
+        {error && banner.kind !== 'offline' ? (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
@@ -38,12 +24,7 @@ export function TodayVisitsScreen() {
         data={visits}
         keyExtractor={(visit) => visit.id}
         renderItem={({ item }) => (
-          <VisitCard
-            visit={item}
-            syncing={syncingId === item.id}
-            online={online === true}
-            retry={retry}
-          />
+          <VisitCard visit={item} syncing={banner.kind === 'syncing' && banner.id === item.id} />
         )}
         contentContainerStyle={styles.list}
         refreshing={loading}
@@ -71,12 +52,9 @@ export function TodayVisitsScreen() {
 }
 
 const styles = StyleSheet.create({
-  banner: { color: '#92400E', backgroundColor: '#FEF3C7', borderRadius: 10, padding: 12 },
-  progress: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   screen: { flex: 1 },
   summary: { padding: 20, gap: 12 },
   date: { color: '#0F172A', fontSize: 24, fontWeight: '700' },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between' },
   secondary: { color: '#64748B', textAlign: 'center' },
   error: { color: '#DC2626' },
   list: { flexGrow: 1, gap: 12, paddingHorizontal: 16, paddingBottom: 12 },
