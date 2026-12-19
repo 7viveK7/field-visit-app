@@ -5,7 +5,8 @@ import { VisitCard } from '../components/VisitCard';
 import { useVisits } from '../hooks/useVisits';
 
 export function TodayVisitsScreen() {
-  const { today, visits, pendingCount, loading, online, error, refresh } = useVisits();
+  const { today, visits, pendingCount, loading, online, syncingId, retry, error, refresh } =
+    useVisits();
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.screen}>
       <View style={styles.summary}>
@@ -18,6 +19,15 @@ export function TodayVisitsScreen() {
           </Text>
           <Text style={styles.secondary}>{pendingCount} pending</Text>
         </View>
+        {online === false && (
+          <Text style={styles.banner}>Saved on this device. Sync resumes when back online.</Text>
+        )}
+        {online && syncingId && (
+          <View style={styles.progress}>
+            <ActivityIndicator color="#166534" />
+            <Text style={styles.secondary}>Syncing visits…</Text>
+          </View>
+        )}
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
@@ -27,7 +37,14 @@ export function TodayVisitsScreen() {
       <FlatList
         data={visits}
         keyExtractor={(visit) => visit.id}
-        renderItem={({ item }) => <VisitCard visit={item} />}
+        renderItem={({ item }) => (
+          <VisitCard
+            visit={item}
+            syncing={syncingId === item.id}
+            online={online === true}
+            retry={retry}
+          />
+        )}
         contentContainerStyle={styles.list}
         refreshing={loading}
         onRefresh={refresh}
@@ -54,6 +71,8 @@ export function TodayVisitsScreen() {
 }
 
 const styles = StyleSheet.create({
+  banner: { color: '#92400E', backgroundColor: '#FEF3C7', borderRadius: 10, padding: 12 },
+  progress: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   screen: { flex: 1 },
   summary: { padding: 20, gap: 12 },
   date: { color: '#0F172A', fontSize: 24, fontWeight: '700' },

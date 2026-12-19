@@ -1,14 +1,21 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Visit } from '../../domain/visit';
 
 const statuses = {
   synced: { label: 'Synced', color: '#15803D' },
-  pending: { label: 'Pending', color: '#B45309' },
-  failed: { label: 'Failed — will retry', color: '#DC2626' },
+  pending: { label: 'Not synced', color: '#B45309' },
+  failed: { label: 'Failed', color: '#DC2626' },
 };
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
-export function VisitCard({ visit }: { visit: Visit }) {
+type Props = {
+  visit: Visit;
+  syncing: boolean;
+  online: boolean;
+  retry: (id: string) => void;
+};
+
+export function VisitCard({ visit, syncing, online, retry }: Props) {
   const status = statuses[visit.syncStatus];
   return (
     <View style={styles.card}>
@@ -19,13 +26,39 @@ export function VisitCard({ visit }: { visit: Visit }) {
       {visit.note ? <Text style={styles.detail}>{visit.note}</Text> : null}
       <View style={styles.row}>
         <Text style={styles.outcome}>{visit.outcome ?? 'Not recorded'}</Text>
-        <Text style={{ color: status.color, fontWeight: '600' }}>{status.label}</Text>
+        {syncing ? (
+          <ActivityIndicator accessibilityLabel="Syncing" color="#166534" />
+        ) : (
+          <View style={styles.row}>
+            <Text style={{ color: status.color, fontWeight: '600' }}>{status.label}</Text>
+            {visit.syncStatus === 'failed' && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Retry upload for ${visit.shopName}`}
+                disabled={!online}
+                onPress={() => retry(visit.id)}
+                style={[styles.retry, !online && styles.disabled]}
+              >
+                <Text style={styles.retryLabel}>Retry</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  retry: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#DCFCE7',
+  },
+  retryLabel: { color: '#166534', fontWeight: '600' },
+  disabled: { opacity: 0.5 },
   card: {
     padding: 18,
     gap: 12,

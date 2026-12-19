@@ -12,6 +12,8 @@ export function useVisitStore() {
   const [online, setOnline] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const manualRetry = useRef<(id: string) => void>(() => {});
   const afterSave = useRef(() => {});
 
   useEffect(() => {
@@ -43,7 +45,12 @@ export function useVisitStore() {
         if (active) void refresh();
       },
       () => setError('Sync interrupted. Retrying shortly.'),
+      (id) => {
+        if (active) setSyncingId(id);
+      },
     );
+
+    manualRetry.current = sync.retry;
 
     function resetDay() {
       clearTimeout(midnight);
@@ -84,6 +91,7 @@ export function useVisitStore() {
 
     return () => {
       active = false;
+      manualRetry.current = () => {};
       version++;
       afterSave.current = () => {};
       sync.setOnline(false);
@@ -102,6 +110,8 @@ export function useVisitStore() {
     today,
     visits,
     pendingCount,
+    syncingId,
+    retry: (id: string) => manualRetry.current(id),
     online,
     loading,
     error,

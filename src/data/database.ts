@@ -43,6 +43,10 @@ async function openDatabase() {
         `);
       }
     });
+    // Older builds kept only simulated receipts in this separate file.
+    void SQLite.deleteDatabaseAsync('mock-server.db').catch(() => {
+      // The file is absent on new installs and after cleanup.
+    });
     return db;
   } catch (error) {
     await db.closeAsync();
