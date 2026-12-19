@@ -32,6 +32,11 @@ npm run typecheck
 npm run lint
 ```
 
+## Quick Links
+
+- **Live EAS Build (Android APK):** [Download & View Build on Expo](https://expo.dev/accounts/visify/projects/field-visits/builds/ffbe61cb-d2de-440f-bca3-815)
+- **Demo Video & Screenshots:** Located in the [`/docs`](./docs) folder of this repository.
+---
 **Offline check** — Open the app, enable airplane mode and log a visit. Confirm **Not synced**, then reconnect and watch it change to **Synced**.
 
 ## Project structure
