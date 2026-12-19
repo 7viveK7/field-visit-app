@@ -35,7 +35,33 @@ Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submi
 Docs: https://docs.expo.dev/eas/index.md
 
 ## Rules
+Build an offline-first field visit app using React Native,
+Expo, TypeScript and SQLite.
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+Exactly two screens: today's visits and log visit.
+
+Use this structure:
+src/domain/visit.ts
+src/data/database.ts
+src/data/visitRepository.ts
+src/server/visitApi.ts
+src/sync/syncService.ts
+src/ui/hooks/useVisits.ts
+src/ui/screens/TodayVisitsScreen.tsx
+src/ui/screens/LogVisitScreen.tsx
+src/ui/components/VisitCard.tsx
+src/navigation/AppNavigator.tsx
+__tests__/syncService.test.ts
+
+Rules:
+- Strict TypeScript, functional components, named exports.
+- Small readable functions and meaningful names.
+- SQLite is the source of truth.
+- Keep SQL, API, sync and UI separate.
+- No Redux, ORM, unnecessary abstractions or extra features.
+- Use installed Expo-compatible dependencies.
+- Avoid any, duplicated logic and excessive comments.
+- Implement directly. Do not print full files in chat.
+- Report only changed files, checks and blockers.
+
+Inspect the project and configure the required dependencies.
