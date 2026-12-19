@@ -1,69 +1,54 @@
 # Field Visits
 
-A two-screen iOS and Android app for logging shop visits with intermittent connectivity.
+Log shop visits offline and review today’s activity on Android and iOS. Built with React Native, Expo and TypeScript. Visits save immediately to SQLite and sync automatically when internet access returns.
 
-**Use synthetic test data only.** The app automatically sends unsynced visits from all dates to a public service. Use a test installation without real shop or customer data.
+> **Use synthetic data only.** The app sends unsynced visits to [JSONPlaceholder](https://jsonplaceholder.typicode.com/), a public test API. It simulates successful uploads without permanent storage or duplicate protection.
 
-## Run
+## Quick start
+
+Install Node.js 24 LTS and npm, then run the following from the project root.
 
 ```sh
 npm i
+npm start
 ```
 
-Choose one platform below. Both scripts run `expo prebuild --clean` before building and launching the app locally. **Back up manual changes in the selected platform's native folder first.** Expo deletes and regenerates that folder.
+Scan the QR code with Expo Go (SDK 58), or press **a** for Android or **i** for iOS.
 
-### Android
+## Local builds
 
-Set up Android Studio, the Android SDK and a JDK. Start an emulator or connect a device with USB debugging enabled.
+Both commands run `expo prebuild --clean`. Back up manual native changes first. Expo replaces the selected platform’s folder.
 
-```sh
-npm run build:android
-```
+| Platform | Requirements | Build and run |
+| --- | --- | --- |
+| Android | Android Studio, SDK, JDK and an emulator or device | `npm run build:android` |
+| iOS | macOS, Xcode, CocoaPods and an iOS simulator | `npm run build:ios` |
 
-### iOS
-
-On macOS, install Xcode and CocoaPods. Open an iOS simulator.
-
-```sh
-npm ci && npm start
-npm run build:ios
-```
-
-Install Node.js 24 LTS and npm. Use an SDK 58 compatible Expo Go device, iOS simulator or Android emulator.
+## Testing
 
 ```sh
-npm ci && npm start
-```
-
-Scan the QR code or press **i** or **a** in Metro. For airplane-mode testing, load the app first. Use a standalone build for cold starts without Metro.
-
-## Design
-
-Expo Router provides a native stack. The root layout mounts App.tsx, where a shared hook connects both screens to the SQLite repository and a React-independent sync service. Strict TypeScript models define visit fields and outcomes.
-
-A single SQLite insert saves the UUID, visit and pending state before navigation. WAL supports concurrent reads. Today's list uses local midnight boundaries. Older entries without outcomes display “Not recorded”. The pending count includes failed and outstanding visits across all dates.
-
-NetInfo drives sync at startup and reconnect. Saving, foregrounding and retry deadlines also trigger it. A single worker uploads sequentially in batches of 20. Failures persist with exponential backoff from five seconds to five minutes. The shared banner reports sync results. Retry bypasses the delay for remaining unsynced visits. The in-memory spinner tracks the active request.
-
-The app sends only visitId, shopName, outcome, note and createdAt to `POST https://jsonplaceholder.typicode.com/posts` with a 10-second timeout. A 2xx response marks the local UUID synced. The list always comes from SQLite. JSONPlaceholder simulates success without permanent storage or server-side idempotency. The app serializes uploads and skips synced rows, but an interrupted acknowledgement can lead to a repeat POST.
-
-## Verify
-
-```sh
+npm test
 npm run typecheck
 npm run lint
-npm test
-npx expo install --check
-npx expo export --platform android --platform ios
 ```
 
-1. Enable airplane mode. Check that blank names and missing outcomes prevent saving. Enter a visit and tap Save twice. Confirm one pending card.
-2. Restart offline. Confirm the visit remains. Reconnect and check that it becomes synced.
-3. Use a test proxy to return HTTP 503 while connected. Check for Not synced on the card and Retry in the banner. Restore successful responses and tap Retry, or wait for automatic retry.
-4. Cross local midnight with a pending visit. Verify the list resets and reconnecting clears the pending count.
+**Offline check** — Open the app, enable airplane mode and log a visit. Confirm **Not synced**, then reconnect and watch it change to **Synced**.
 
-## Scope
+## Project structure
 
-There is no remote backup. Uninstalling removes local data. Sync runs while the app is active. A future improvement is OS-managed background synchronization.
+```text
+src/
+├── app/          Expo Router routes
+├── navigation/   Screen stack
+├── ui/           Screens, components and hooks
+├── domain/       Visit types and local date boundaries
+├── data/         SQLite storage and queries
+├── sync/         Upload queue and retries
+└── server/       HTTP client
+```
 
-Codex assisted with implementation, migration, tests and verification.
+SQLite is the source of truth. NetInfo triggers sequential uploads across all dates. Failed visits retry after 5 seconds, doubling up to 5 minutes. **Retry** skips the wait for unsynced visits.
+
+Sync runs while the app is active. OS-managed background sync is a future improvement.
+
+Codex assisted with implementation, testing and verification.
