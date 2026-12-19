@@ -6,6 +6,29 @@ A two-screen iOS and Android app for logging shop visits with intermittent conne
 
 ## Run
 
+```sh
+npm i
+```
+
+Choose one platform below. Both scripts run `expo prebuild --clean` before building and launching the app locally. **Back up manual changes in the selected platform's native folder first.** Expo deletes and regenerates that folder.
+
+### Android
+
+Set up Android Studio, the Android SDK and a JDK. Start an emulator or connect a device with USB debugging enabled.
+
+```sh
+npm run build:android
+```
+
+### iOS
+
+On macOS, install Xcode and CocoaPods. Open an iOS simulator.
+
+```sh
+npm ci && npm start
+npm run build:ios
+```
+
 Install Node.js 24 LTS and npm. Use an SDK 58 compatible Expo Go device, iOS simulator or Android emulator.
 
 ```sh
