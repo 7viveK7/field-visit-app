@@ -43,3 +43,4 @@ If the phone is offline, or the server rejects an upload, the visit stays `pendi
 ```bash
 npx tsx __tests__/syncService.test.ts
 ```
+# field-visit-app
