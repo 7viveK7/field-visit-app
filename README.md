@@ -1,46 +1,42 @@
-# Field visits
+# Field Visits
 
-Offline-first log for visits made during the day. A visit is written to SQLite on the phone, then uploaded when the network is available.
-
-## Layout
-
-```text
-src/
-├── domain/visit.ts            Visit model and sync rules
-├── data/database.ts           SQLite setup
-├── data/visitRepository.ts    Local read and write
-├── server/visitApi.ts         Remote upload and download
-├── sync/syncService.ts        Push pending visits, then pull
-├── navigation/AppNavigator.tsx
-└── ui/                        Today list, log form, visit card
-```
-
-`__tests__/syncService.test.ts` covers the sync rules with stand-in storage and network.
+A two-screen iOS and Android app for logging shop visits with intermittent connectivity.
 
 ## Run
 
-```bash
-npx expo start
+Install Node.js 24 LTS and npm. Use an SDK 58 compatible Expo Go device, iOS simulator or Android emulator.
+
+```sh
+npm ci && npm start
 ```
 
-Set the API before a sync can succeed:
+Scan the QR code or press **i** or **a** in Metro. For airplane-mode testing, load the app first. Use a standalone build for cold starts without Metro.
 
-```bash
-EXPO_PUBLIC_API_URL=https://your-api.example
+## Design
+
+Expo Router provides a native stack. The root layout mounts App.tsx, where a shared hook connects both screens to the SQLite repository and a React-independent sync service. Strict TypeScript models define visit fields and outcomes.
+
+A single SQLite insert saves the UUID, visit and pending state before navigation. WAL supports concurrent reads. Today's list uses local midnight boundaries. Older entries without outcomes display “Not recorded”. The pending count includes failed and outstanding visits across all dates.
+
+NetInfo drives sync at startup and reconnect. Saving, foregrounding and retry deadlines also trigger it. A single worker uploads sequentially in batches of 20. Failures persist with exponential backoff from five seconds to five minutes. A separate mock SQLite database acknowledges each UUID once, so replay after an interruption is safe.
+
+## Verify
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npx expo install --check
+npx expo export --platform android --platform ios
 ```
 
-The client expects:
+1. Enable airplane mode. Check that blank names and missing outcomes prevent saving. Enter a visit and tap Save twice. Confirm one pending card.
+2. Restart offline. Confirm the visit remains. Reconnect and check that it becomes synced.
+3. Start with `EXPO_PUBLIC_FAIL_SYNC=1 npm start` and reload. Save online and check for “Failed — will retry”. Restart without the flag and reload. Confirm recovery after the stored deadline.
+4. Cross local midnight with a pending visit. Verify the list resets and reconnecting clears the pending count.
 
-- `POST /visits` with a visit JSON body
-- `GET /visits` returning a JSON array of visits
+## Scope
 
-Each visit has `id`, `customerName`, `notes`, `visitedAt`, `updatedAt`, and `syncStatus` (`pending` or `synced`).
+Receipts simulate acknowledgement on this device only. There is no remote backup. Uninstalling removes local data. Sync runs while the app is active. A future improvement is OS-managed background synchronization.
 
-If the phone is offline, or the server rejects an upload, the visit stays `pending` and the next sync tries again. A downloaded visit does not replace a local visit that is still pending.
-
-## Sync tests
-
-```bash
-npx tsx __tests__/syncService.test.ts
-```
-# field-visit-app
+Codex assisted with implementation, migration, tests and verification.

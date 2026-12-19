@@ -1,13 +1,13 @@
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-
 import { AppNavigator } from './src/navigation/AppNavigator';
+import { useVisitStore, VisitsContext } from './src/ui/hooks/useVisits';
 
-export default function App() {
+export function App() {
+  const visits = useVisitStore();
   return (
-    <SafeAreaProvider>
+    <VisitsContext.Provider value={visits}>
       <StatusBar style="light" />
       <AppNavigator />
-    </SafeAreaProvider>
+    </VisitsContext.Provider>
   );
 }

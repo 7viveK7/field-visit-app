@@ -1,162 +1,111 @@
-import { syncVisits, type SyncResult } from '../src/sync/syncService';
+/// <reference types="jest" />
+import * as repo from '../src/data/visitRepository';
 import type { Visit } from '../src/domain/visit';
+import { uploadVisit } from '../src/server/visitApi';
+import { createSyncService } from '../src/sync/syncService';
 
-function visit(id: string, syncStatus: Visit['syncStatus'] = 'pending'): Visit {
-  return {
-    id,
-    customerName: `Customer ${id}`,
-    notes: 'Checked stock',
-    visitedAt: '2026-12-19T09:00:00.000Z',
-    updatedAt: '2026-12-19T09:00:00.000Z',
-    syncStatus,
-  };
-}
+jest.mock('../src/data/visitRepository', () => ({
+  getVisitsDueForSync: jest.fn(),
+  getQueue: jest.fn(),
+  markVisitFailed: jest.fn(),
+  markVisitSynced: jest.fn(),
+}));
+jest.mock('../src/server/visitApi', () => ({ uploadVisit: jest.fn() }));
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition) {
-    throw new Error(message);
-  }
-}
+const visit: Visit = {
+  id: 'a',
+  shopName: 'Market',
+  note: '',
+  outcome: 'No order',
+  createdAt: 0,
+  syncStatus: 'pending',
+  retryCount: 0,
+  nextRetryAt: 0,
+};
+const due = jest.mocked(repo.getVisitsDueForSync);
+const upload = jest.mocked(uploadVisit);
+const onError = jest.fn();
+let sync: ReturnType<typeof createSyncService>;
 
-function assertEqual<T>(actual: T, expected: T, message: string): void {
-  const left = JSON.stringify(actual);
-  const right = JSON.stringify(expected);
-  assert(left === right, `${message}\n expected ${right}\n actual   ${left}`);
-}
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.useFakeTimers({ now: 1000 });
+  sync = createSyncService(jest.fn(), onError);
+  due.mockResolvedValue([]);
+  jest.mocked(repo.getQueue).mockResolvedValue({ count: 0, next: null });
+});
 
-async function offlineSkipsUpload(): Promise<void> {
-  const pushed: string[] = [];
-  const result = await syncVisits({
-    isOnline: async () => false,
-    listPending: async () => [visit('a')],
-    pushVisit: async (item) => {
-      pushed.push(item.id);
-    },
-    markSynced: async () => {
-      throw new Error('should not mark synced while offline');
-    },
+afterEach(() => {
+  sync.setOnline(false);
+  jest.useRealTimers();
+});
+
+test('marks the visit synced after acknowledgement', async () => {
+  due.mockResolvedValueOnce([visit]);
+  upload.mockImplementationOnce(async () => {
+    expect(repo.markVisitSynced).not.toHaveBeenCalled();
   });
+  await sync.setOnline(true);
+  expect(upload).toHaveBeenCalledWith(visit);
+  expect(repo.markVisitSynced).toHaveBeenCalledWith('a');
+});
 
-  assertEqual(pushed, [], 'offline sync does not upload');
-  assertEqual(
-    result,
-    { online: false, pushed: 0, failed: 0, pulled: 0, pullFailed: false },
-    'offline result',
-  );
-}
+test.each([
+  [0, 5000],
+  [2, 20000],
+  [7, 300000],
+])('persists backoff for retry count %i', async (retryCount, delay) => {
+  due.mockResolvedValueOnce([{ ...visit, retryCount }]);
+  upload.mockRejectedValueOnce(new Error());
+  await sync.setOnline(true);
+  expect(repo.markVisitFailed).toHaveBeenCalledWith('a', 1000 + delay);
+  expect(repo.markVisitSynced).not.toHaveBeenCalled();
+});
 
-async function uploadsPendingThenMarksSynced(): Promise<void> {
-  const pending = [visit('a'), visit('b')];
-  const pushed: string[] = [];
-  const synced: Array<[string, string]> = [];
+test('offline saves do not start uploads', async () => {
+  due.mockResolvedValueOnce([visit]);
+  sync.setOnline(false);
+  await sync.trigger();
+  expect(upload).not.toHaveBeenCalled();
+});
 
-  const result = await syncVisits({
-    isOnline: async () => true,
-    listPending: async () => pending,
-    pushVisit: async (item) => {
-      pushed.push(item.id);
-    },
-    markSynced: async (id, syncedAt) => {
-      synced.push([id, syncedAt]);
-    },
-    now: () => '2026-12-19T10:00:00.000Z',
+test('overlapping triggers share one upload', async () => {
+  due.mockResolvedValueOnce([visit]);
+  await Promise.all([sync.setOnline(true), sync.trigger(), sync.trigger()]);
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+test('continues after a rejected upload', async () => {
+  due.mockResolvedValueOnce([visit, { ...visit, id: 'b' }]);
+  upload.mockRejectedValueOnce(new Error());
+  await sync.setOnline(true);
+  expect(repo.markVisitSynced).toHaveBeenCalledWith('b');
+});
+
+test('honors a persisted deadline after restart', async () => {
+  jest.mocked(repo.getQueue).mockResolvedValueOnce({ count: 1, next: 6000 });
+  await sync.setOnline(true);
+  due.mockResolvedValueOnce([{ ...visit, nextRetryAt: 6000, syncStatus: 'failed' }]);
+  await jest.advanceTimersByTimeAsync(4999);
+  expect(upload).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(due).toHaveBeenLastCalledWith(6000);
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+test('stops between uploads on disconnect', async () => {
+  due.mockResolvedValueOnce([visit, { ...visit, id: 'b' }]);
+  upload.mockImplementationOnce(async () => {
+    sync.setOnline(false);
   });
+  await sync.setOnline(true);
+  expect(upload).toHaveBeenCalledTimes(1);
+});
 
-  assertEqual(pushed, ['a', 'b'], 'uploads every pending visit');
-  assertEqual(
-    synced,
-    [
-      ['a', '2026-12-19T10:00:00.000Z'],
-      ['b', '2026-12-19T10:00:00.000Z'],
-    ],
-    'marks each upload synced',
-  );
-  assertEqual(result.pushed, 2, 'pushed count');
-  assertEqual(result.failed, 0, 'failed count');
-}
-
-async function keepsFailedVisitPending(): Promise<void> {
-  const synced: string[] = [];
-  const result = await syncVisits({
-    isOnline: async () => true,
-    listPending: async () => [visit('ok'), visit('bad')],
-    pushVisit: async (item) => {
-      if (item.id === 'bad') {
-        throw new Error('server down');
-      }
-    },
-    markSynced: async (id) => {
-      synced.push(id);
-    },
-  });
-
-  assertEqual(synced, ['ok'], 'failed visit stays pending');
-  assertEqual(result.pushed, 1, 'pushed count');
-  assertEqual(result.failed, 1, 'failed count');
-}
-
-async function savesRemoteVisitsAfterUpload(): Promise<void> {
-  const saved: Visit[] = [];
-  const remote = [visit('remote', 'synced')];
-  const result = await syncVisits({
-    isOnline: async () => true,
-    listPending: async () => [],
-    pushVisit: async () => undefined,
-    markSynced: async () => undefined,
-    pullVisits: async () => remote,
-    saveRemote: async (item) => {
-      saved.push(item);
-    },
-  });
-
-  assertEqual(saved, remote, 'stores downloaded visits');
-  assertEqual(result.pulled, 1, 'pulled count');
-  assertEqual(result.pullFailed, false, 'pull succeeded');
-}
-
-async function reportsPullFailureWithoutDroppingUploads(): Promise<void> {
-  const result = await syncVisits({
-    isOnline: async () => true,
-    listPending: async () => [visit('a')],
-    pushVisit: async () => undefined,
-    markSynced: async () => undefined,
-    pullVisits: async () => {
-      throw new Error('download failed');
-    },
-    saveRemote: async () => undefined,
-  });
-
-  assertEqual<SyncResult>(
-    result,
-    { online: true, pushed: 1, failed: 0, pulled: 0, pullFailed: true },
-    'upload stands when download fails',
-  );
-}
-
-const tests: Array<[string, () => Promise<void>]> = [
-  ['skips upload while offline', offlineSkipsUpload],
-  ['uploads pending visits and marks them synced', uploadsPendingThenMarksSynced],
-  ['leaves a failed visit pending', keepsFailedVisitPending],
-  ['saves visits downloaded from the server', savesRemoteVisitsAfterUpload],
-  ['keeps a successful upload when download fails', reportsPullFailureWithoutDroppingUploads],
-];
-
-export async function runSyncServiceTests(): Promise<void> {
-  const failures: string[] = [];
-  for (const [name, test] of tests) {
-    try {
-      await test();
-      console.log(`ok ${name}`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      failures.push(`${name}: ${message}`);
-      console.error(`fail ${name}\n${message}`);
-    }
-  }
-
-  if (failures.length > 0) {
-    throw new Error(`${failures.length} test(s) failed`);
-  }
-}
-
-void runSyncServiceTests();
+test('releases the lock after a database error', async () => {
+  due.mockRejectedValueOnce(new Error()).mockResolvedValueOnce([visit]);
+  await sync.setOnline(true);
+  expect(onError).toHaveBeenCalled();
+  await sync.trigger();
+  expect(upload).toHaveBeenCalledTimes(1);
+});

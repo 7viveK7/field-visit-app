@@ -1,110 +1,59 @@
+import { randomUUID } from 'expo-crypto';
+import { localDayRange, outcomes, type NewVisitInput, type Visit } from '../domain/visit';
 import { getDatabase } from './database';
-import {
-  isSyncStatus,
-  localDayRange,
-  shouldApplyRemote,
-  type Visit,
-} from '../domain/visit';
 
-type VisitRow = {
-  id: string;
-  customer_name: string;
-  notes: string;
-  visited_at: string;
-  sync_status: string;
-  updated_at: string;
-};
-
-function toVisit(row: VisitRow): Visit {
-  if (!isSyncStatus(row.sync_status)) {
-    throw new Error(`Unknown sync status for visit ${row.id}.`);
-  }
-
-  return {
-    id: row.id,
-    customerName: row.customer_name,
-    notes: row.notes,
-    visitedAt: row.visited_at,
-    updatedAt: row.updated_at,
-    syncStatus: row.sync_status,
-  };
-}
-
-export async function insertVisit(visit: Visit): Promise<void> {
+export async function createVisit(input: NewVisitInput) {
+  const name = input.shopName.trim();
+  if (!name || !outcomes.includes(input.outcome)) throw new Error('Invalid visit');
+  const createdAt = Date.now();
   const db = await getDatabase();
   await db.runAsync(
-    `INSERT INTO visits (id, customer_name, notes, visited_at, sync_status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    visit.id,
-    visit.customerName,
-    visit.notes,
-    visit.visitedAt,
-    visit.syncStatus,
-    visit.updatedAt,
+    'INSERT INTO visits (id, shopName, outcome, note, createdAt) VALUES (?, ?, ?, ?, ?)',
+    randomUUID(),
+    name,
+    input.outcome,
+    input.note.trim(),
+    createdAt,
   );
 }
 
-export async function getVisit(id: string): Promise<Visit | null> {
-  const db = await getDatabase();
-  const row = await db.getFirstAsync<VisitRow>('SELECT * FROM visits WHERE id = ?', id);
-  return row ? toVisit(row) : null;
-}
-
-export async function listTodayVisits(now = new Date()): Promise<Visit[]> {
+export async function getTodayVisits(now: Date) {
   const db = await getDatabase();
   const { start, end } = localDayRange(now);
-  const rows = await db.getAllAsync<VisitRow>(
-    `SELECT * FROM visits
-     WHERE visited_at >= ? AND visited_at < ?
-     ORDER BY visited_at DESC`,
+  return db.getAllAsync<Visit>(
+    'SELECT * FROM visits WHERE createdAt >= ? AND createdAt < ? ORDER BY createdAt DESC, rowid DESC',
     start,
     end,
   );
-  return rows.map(toVisit);
 }
 
-export async function listPendingVisits(): Promise<Visit[]> {
+export async function getQueue() {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<VisitRow>(
-    `SELECT * FROM visits
-     WHERE sync_status = 'pending'
-     ORDER BY updated_at ASC`,
+  return db.getFirstAsync<{ count: number; next: number | null }>(
+    "SELECT COUNT(*) AS count, MIN(nextRetryAt) AS next FROM visits WHERE syncStatus != 'synced'",
   );
-  return rows.map(toVisit);
 }
 
-export async function markVisitSynced(id: string, syncedAt: string): Promise<void> {
+export async function getVisitsDueForSync(now: number) {
+  const db = await getDatabase();
+  return db.getAllAsync<Visit>(
+    `SELECT * FROM visits WHERE syncStatus != 'synced' AND nextRetryAt <= ?
+     ORDER BY nextRetryAt, createdAt LIMIT 20`,
+    now,
+  );
+}
+
+export async function markVisitSynced(id: string) {
+  const db = await getDatabase();
+  await db.runAsync("UPDATE visits SET syncStatus = 'synced', nextRetryAt = 0 WHERE id = ?", id);
+}
+
+export async function markVisitFailed(id: string, nextRetryAt: number) {
   const db = await getDatabase();
   await db.runAsync(
-    `UPDATE visits
-     SET sync_status = 'synced', updated_at = ?
-     WHERE id = ?`,
-    syncedAt,
+    `UPDATE visits SET syncStatus = 'failed', retryCount = retryCount + 1,
+     nextRetryAt = ? WHERE id = ?`,
+    nextRetryAt,
     id,
-  );
-}
-
-export async function saveRemoteVisit(visit: Visit): Promise<void> {
-  const existing = await getVisit(visit.id);
-  if (!shouldApplyRemote(existing)) {
-    return;
-  }
-
-  const db = await getDatabase();
-  await db.runAsync(
-    `INSERT INTO visits (id, customer_name, notes, visited_at, sync_status, updated_at)
-     VALUES (?, ?, ?, ?, 'synced', ?)
-     ON CONFLICT(id) DO UPDATE SET
-       customer_name = excluded.customer_name,
-       notes = excluded.notes,
-       visited_at = excluded.visited_at,
-       sync_status = 'synced',
-       updated_at = excluded.updated_at
-     WHERE visits.sync_status != 'pending'`,
-    visit.id,
-    visit.customerName,
-    visit.notes,
-    visit.visitedAt,
-    visit.updatedAt,
   );
 }

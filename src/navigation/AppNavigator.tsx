@@ -1,31 +1,17 @@
-import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
-
-import { LogVisitScreen } from '../ui/screens/LogVisitScreen';
-import { TodayVisitsScreen } from '../ui/screens/TodayVisitsScreen';
-
-export type RootStackParamList = {
-  Today: undefined;
-  LogVisit: undefined;
-};
-
-const Stack = createNativeStackNavigator<RootStackParamList>();
+import { Stack } from 'expo-router';
 
 export function AppNavigator() {
   return (
-    <NavigationContainer>
-      <Stack.Navigator
-        screenOptions={{
-          headerStyle: { backgroundColor: '#1F6B4A' },
-          headerTintColor: '#fff',
-          headerTitleStyle: { fontWeight: '600' },
-          headerShadowVisible: false,
-          contentStyle: { backgroundColor: '#F4F1EA' },
-        }}
-      >
-        <Stack.Screen name="Today" component={TodayVisitsScreen} options={{ title: 'Today' }} />
-        <Stack.Screen name="LogVisit" component={LogVisitScreen} options={{ title: 'Log visit' }} />
-      </Stack.Navigator>
-    </NavigationContainer>
+    <Stack
+      screenOptions={{
+        headerStyle: { backgroundColor: '#166534' },
+        headerTintColor: '#fff',
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: '#F8FAFC' },
+      }}
+    >
+      <Stack.Screen name="index" options={{ title: "Today's visits" }} />
+      <Stack.Screen name="log-visit" options={{ title: 'Log visit' }} />
+    </Stack>
   );
 }

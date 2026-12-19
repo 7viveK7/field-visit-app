@@ -1,51 +1,26 @@
-export type SyncStatus = 'pending' | 'synced';
-
-export type Visit = {
-  id: string;
-  customerName: string;
-  notes: string;
-  visitedAt: string;
-  updatedAt: string;
-  syncStatus: SyncStatus;
-};
+export const outcomes = ['Order placed', 'No order', 'Follow up', 'Shop closed'] as const;
 
 export type NewVisitInput = {
-  id: string;
-  customerName: string;
-  notes: string;
-  visitedAt?: string;
+  shopName: string;
+  outcome: (typeof outcomes)[number];
+  note: string;
 };
 
-export function createVisit(input: NewVisitInput, now = new Date().toISOString()): Visit {
-  const customerName = input.customerName.trim();
-  if (!customerName) {
-    throw new Error('Customer name is required.');
-  }
+export type Visit = Omit<NewVisitInput, 'outcome'> & {
+  id: string;
+  outcome: NewVisitInput['outcome'] | null;
+  createdAt: number;
+  syncStatus: 'pending' | 'synced' | 'failed';
+  retryCount: number;
+  nextRetryAt: number;
+};
 
-  const visitedAt = input.visitedAt ?? now;
+export function localDayRange(now = new Date()) {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const date = now.getDate();
   return {
-    id: input.id,
-    customerName,
-    notes: input.notes.trim(),
-    visitedAt,
-    updatedAt: now,
-    syncStatus: 'pending',
+    start: new Date(year, month, date).getTime(),
+    end: new Date(year, month, date + 1).getTime(),
   };
-}
-
-export function isSyncStatus(value: string): value is SyncStatus {
-  return value === 'pending' || value === 'synced';
-}
-
-/** Pending local edits stay on the device until they upload. */
-export function shouldApplyRemote(local: Visit | null): boolean {
-  return local == null || local.syncStatus !== 'pending';
-}
-
-export function localDayRange(now = new Date()): { start: string; end: string } {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  return { start: start.toISOString(), end: end.toISOString() };
 }

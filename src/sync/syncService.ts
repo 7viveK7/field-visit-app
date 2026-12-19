@@ -1,76 +1,72 @@
-import type { Visit } from '../domain/visit';
+import {
+  getQueue,
+  getVisitsDueForSync,
+  markVisitFailed,
+  markVisitSynced,
+} from '../data/visitRepository';
+import { uploadVisit } from '../server/visitApi';
 
-export type SyncResult = {
-  online: boolean;
-  pushed: number;
-  failed: number;
-  pulled: number;
-  pullFailed: boolean;
-};
+const initialDelay = 5000;
+const maxDelay = 300000;
 
-export type SyncClient = {
-  isOnline: () => Promise<boolean>;
-  listPending: () => Promise<Visit[]>;
-  pushVisit: (visit: Visit) => Promise<void>;
-  markSynced: (id: string, syncedAt: string) => Promise<void>;
-  pullVisits?: () => Promise<Visit[]>;
-  saveRemote?: (visit: Visit) => Promise<void>;
-  now?: () => string;
-};
+export function createSyncService(onChange: () => void, onError: () => void) {
+  let online = false;
+  let running = false;
+  let requested = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-export async function syncVisits(client: SyncClient): Promise<SyncResult> {
-  const online = await client.isOnline();
-  if (!online) {
-    return { online: false, pushed: 0, failed: 0, pulled: 0, pullFailed: false };
-  }
-
-  const pending = await client.listPending();
-  let pushed = 0;
-  let failed = 0;
-
-  for (const visit of pending) {
-    try {
-      await client.pushVisit(visit);
-      await client.markSynced(visit.id, client.now?.() ?? new Date().toISOString());
-      pushed += 1;
-    } catch {
-      failed += 1;
-    }
-  }
-
-  let pulled = 0;
-  let pullFailed = false;
-  if (client.pullVisits && client.saveRemote) {
-    try {
-      const remote = await client.pullVisits();
-      for (const visit of remote) {
-        await client.saveRemote(visit);
-        pulled += 1;
+  async function drain() {
+    const cutoff = Date.now();
+    while (online) {
+      const batch = await getVisitsDueForSync(cutoff);
+      if (!batch.length) break;
+      for (const visit of batch) {
+        if (!online) return;
+        try {
+          await uploadVisit(visit);
+        } catch {
+          const delay = Math.min(initialDelay * 2 ** visit.retryCount, maxDelay);
+          await markVisitFailed(visit.id, Date.now() + delay);
+          onChange();
+          continue;
+        }
+        await markVisitSynced(visit.id);
+        onChange();
       }
-    } catch {
-      pullFailed = true;
     }
   }
 
-  return { online: true, pushed, failed, pulled, pullFailed };
-}
+  async function trigger() {
+    if (!online) return;
+    requested = true;
+    if (running) return;
+    running = true;
+    clearTimeout(timer);
+    try {
+      do {
+        requested = false;
+        await drain();
+        if (!online) return;
+        const queue = await getQueue();
+        if (online && !requested && queue?.next != null) {
+          timer = setTimeout(trigger, Math.max(0, queue.next - Date.now()));
+        }
+      } while (online && requested);
+    } catch {
+      if (online) {
+        onError();
+        timer = setTimeout(trigger, initialDelay);
+      }
+    } finally {
+      running = false;
+    }
+  }
 
-export async function runSync(): Promise<SyncResult> {
-  const NetInfo = (await import('@react-native-community/netinfo')).default;
-  const { listPendingVisits, markVisitSynced, saveRemoteVisit } = await import(
-    '../data/visitRepository'
-  );
-  const { pullVisits, pushVisit } = await import('../server/visitApi');
+  function setOnline(value: boolean) {
+    online = value;
+    if (!online) clearTimeout(timer);
+    else return trigger();
+  }
 
-  return syncVisits({
-    isOnline: async () => {
-      const state = await NetInfo.fetch();
-      return state.isConnected === true && state.isInternetReachable !== false;
-    },
-    listPending: listPendingVisits,
-    pushVisit,
-    markSynced: markVisitSynced,
-    pullVisits,
-    saveRemote: saveRemoteVisit,
-  });
+  return { trigger, setOnline };
 }

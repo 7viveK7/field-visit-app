@@ -1,82 +1,119 @@
-import { useCallback, useState } from 'react';
-import * as Crypto from 'expo-crypto';
+import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { createVisit, getQueue, getTodayVisits } from '../../data/visitRepository';
+import { localDayRange, type NewVisitInput, type Visit } from '../../domain/visit';
+import { createSyncService } from '../../sync/syncService';
 
-import { insertVisit, listPendingVisits, listTodayVisits } from '../../data/visitRepository';
-import { createVisit, type Visit } from '../../domain/visit';
-import { runSync, type SyncResult } from '../../sync/syncService';
-
-type UseVisits = {
-  visits: Visit[];
-  pendingCount: number;
-  loading: boolean;
-  syncing: boolean;
-  error: string | null;
-  refresh: () => Promise<void>;
-  sync: () => Promise<SyncResult | null>;
-  logVisit: (customerName: string, notes: string) => Promise<void>;
-};
-
-export function useVisits(): UseVisits {
+export function useVisitStore() {
+  const [today, setToday] = useState(new Date());
   const [visits, setVisits] = useState<Visit[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
+  const [online, setOnline] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const afterSave = useRef(() => {});
 
-  const refresh = useCallback(async () => {
-    const [today, pending] = await Promise.all([listTodayVisits(), listPendingVisits()]);
-    setVisits(today);
-    setPendingCount(pending.length);
-    setError(null);
+  useEffect(() => {
+    let active = true;
+    let foreground = AppState.currentState !== 'background';
+    let connected = false;
+    let version = 0;
+    let midnight: ReturnType<typeof setTimeout>;
+
+    async function refresh() {
+      const current = ++version;
+      const now = new Date();
+      try {
+        const [rows, queue] = await Promise.all([getTodayVisits(now), getQueue()]);
+        if (current !== version) return;
+        setToday(now);
+        setVisits(rows);
+        setPendingCount(queue?.count ?? 0);
+        setError('');
+      } catch {
+        if (current === version) setError('Could not read visits. Pull down to retry.');
+      } finally {
+        if (current === version) setLoading(false);
+      }
+    }
+
+    const sync = createSyncService(
+      () => {
+        if (active) void refresh();
+      },
+      () => setError('Sync interrupted. Retrying shortly.'),
+    );
+
+    function resetDay() {
+      clearTimeout(midnight);
+      midnight = setTimeout(resetDay, localDayRange().end - Date.now());
+      void refresh();
+    }
+
+    function updateNetwork(state: NetInfoState) {
+      if (!active || !foreground) return;
+      const available = state.isConnected === true && state.isInternetReachable !== false;
+      setOnline(available);
+      if (connected === available) return;
+      connected = available;
+      sync.setOnline(connected);
+    }
+
+    afterSave.current = () => {
+      void refresh();
+      void sync.trigger();
+    };
+    resetDay();
+    const unsubscribe = NetInfo.addEventListener(updateNetwork);
+    const subscription = AppState.addEventListener('change', (state) => {
+      foreground = state === 'active';
+      connected = false;
+      if (foreground) {
+        resetDay();
+        NetInfo.refresh()
+          .then(updateNetwork)
+          .catch(() => {
+            if (active && foreground && !connected) setOnline(false);
+          });
+      } else {
+        sync.setOnline(false);
+        clearTimeout(midnight);
+      }
+    });
+
+    return () => {
+      active = false;
+      version++;
+      afterSave.current = () => {};
+      sync.setOnline(false);
+      clearTimeout(midnight);
+      subscription.remove();
+      unsubscribe();
+    };
   }, []);
 
-  const sync = useCallback(async () => {
-    setSyncing(true);
-    try {
-      const result = await runSync();
-      await refresh();
-      return result;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not sync visits.');
-      return null;
-    } finally {
-      setSyncing(false);
-    }
-  }, [refresh]);
-
-  const logVisit = useCallback(
-    async (customerName: string, notes: string) => {
-      const visit = createVisit({
-        id: Crypto.randomUUID(),
-        customerName,
-        notes,
-      });
-      await insertVisit(visit);
-      await refresh();
-      await sync();
-    },
-    [refresh, sync],
-  );
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load visits.');
-    } finally {
-      setLoading(false);
-    }
-  }, [refresh]);
+  async function logVisit(input: NewVisitInput) {
+    await createVisit(input);
+    afterSave.current();
+  }
 
   return {
+    today,
     visits,
     pendingCount,
+    online,
     loading,
-    syncing,
     error,
-    refresh: load,
-    sync,
     logVisit,
+    refresh: () => afterSave.current(),
   };
+}
+
+export const VisitsContext = createContext<ReturnType<typeof useVisitStore> | null>(null);
+
+export function useVisits() {
+  const store = useContext(VisitsContext);
+  if (!store) throw new Error('Missing visits provider');
+  return store;
 }

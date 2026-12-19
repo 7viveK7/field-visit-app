@@ -1,75 +1,54 @@
 import { StyleSheet, Text, View } from 'react-native';
-
 import type { Visit } from '../../domain/visit';
 
-type Props = {
-  visit: Visit;
+const statuses = {
+  synced: { label: 'Synced', color: '#15803D' },
+  pending: { label: 'Pending', color: '#B45309' },
+  failed: { label: 'Failed — will retry', color: '#DC2626' },
 };
+const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
-export function VisitCard({ visit }: Props) {
-  const time = new Date(visit.visitedAt).toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  const synced = visit.syncStatus === 'synced';
-
+export function VisitCard({ visit }: { visit: Visit }) {
+  const status = statuses[visit.syncStatus];
   return (
     <View style={styles.card}>
-      <View style={styles.header}>
-        <Text style={styles.customer}>{visit.customerName}</Text>
-        <Text style={styles.time}>{time}</Text>
+      <View style={styles.row}>
+        <Text style={styles.name}>{visit.shopName}</Text>
+        <Text style={styles.detail}>{time.format(visit.createdAt)}</Text>
       </View>
-      {visit.notes ? <Text style={styles.notes}>{visit.notes}</Text> : null}
-      <Text style={[styles.badge, synced ? styles.synced : styles.pending]}>
-        {synced ? 'Synced' : 'Waiting to sync'}
-      </Text>
+      {visit.note ? <Text style={styles.detail}>{visit.note}</Text> : null}
+      <View style={styles.row}>
+        <Text style={styles.outcome}>{visit.outcome ?? 'Not recorded'}</Text>
+        <Text style={{ color: status.color, fontWeight: '600' }}>{status.label}</Text>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#fff',
+    padding: 18,
+    gap: 12,
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  customer: {
-    flex: 1,
-    color: '#1C1915',
-    fontSize: 17,
-    fontWeight: '600',
-  },
-  time: {
-    color: '#6B645C',
-    fontSize: 14,
-  },
-  notes: {
-    color: '#3F3A34',
-    fontSize: 15,
-    lineHeight: 21,
-  },
-  badge: {
-    alignSelf: 'flex-start',
-    overflow: 'hidden',
-    borderRadius: 999,
+  name: { fontSize: 18, fontWeight: '700', color: '#0F172A', flexShrink: 1 },
+  detail: { color: '#64748B', lineHeight: 21 },
+  outcome: {
+    fontWeight: '500',
+    color: '#0F172A',
+    backgroundColor: '#F1F5F9',
+    paddingVertical: 5,
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  pending: {
-    backgroundColor: '#F8E8CF',
-    color: '#8A4B08',
-  },
-  synced: {
-    backgroundColor: '#E3F3EA',
-    color: '#1F6B4A',
+    borderRadius: 8,
   },
 });
